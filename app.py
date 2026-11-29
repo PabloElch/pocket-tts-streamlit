@@ -24,7 +24,36 @@ st.set_page_config(
     page_title="Lenchos Studio",
     page_icon="🎙️",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
+# =========================================================
+# PROFESSIONAL STUDIO THEME
+# =========================================================
+
+st.markdown(
+    """
+<style>
+.stApp { background: radial-gradient(circle at 10% 0%, rgba(124,92,255,.14), transparent 30%), radial-gradient(circle at 90% 10%, rgba(64,180,255,.08), transparent 28%), #090b10; color: #f4f6fb; }
+[data-testid="stSidebar"] { background: #080a0f; border-right: 1px solid rgba(255,255,255,.08); }
+[data-testid="stHeader"] { background: transparent; }
+.stApp button[kind="primary"] { border: 0; background: linear-gradient(135deg, #7c5cff, #5d7cff); box-shadow: 0 12px 30px rgba(92,120,255,.20); }
+.stApp button[kind="primary"]:hover { filter: brightness(1.08); border: 0; }
+[data-testid="stTextArea"] textarea { background: #0d1118; border: 1px solid rgba(255,255,255,.10); border-radius: 14px; line-height: 1.55; }
+[data-testid="stTextInput"] input, div[data-baseweb="select"] > div { background: #0d1118; border-radius: 12px; }
+.studio-hero { padding: 18px 0 8px; }
+.studio-kicker { color: #a18fff; font-size: .72rem; font-weight: 800; letter-spacing: .14em; }
+.studio-hero h1 { font-size: clamp(2rem, 4vw, 3.3rem); letter-spacing: -.055em; margin: 5px 0; }
+.studio-hero p { color: #8f98aa; max-width: 760px; margin-top: 8px; }
+.studio-card { background: linear-gradient(180deg, rgba(21,26,36,.94), rgba(13,17,24,.94)); border: 1px solid rgba(255,255,255,.09); border-radius: 20px; padding: 22px; margin: 10px 0 18px; box-shadow: 0 18px 60px rgba(0,0,0,.16); }
+.studio-card h3 { margin: 0 0 5px; }
+.studio-card p { color: #8f98aa; margin: 0; font-size: .88rem; }
+hr { border-color: rgba(255,255,255,.08); }
+footer { visibility: hidden; }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
 
 
 # =========================================================
@@ -358,6 +387,85 @@ def make_wav(audio, sample_rate):
     return buffer.getvalue()
 
 
+
+# =========================================================
+# SINGLE VOICE GENERATION HELPERS
+# =========================================================
+
+def single_cache_key(script, voice, speed):
+    payload = {
+        "type": "single",
+        "script": script,
+        "voice": voice,
+        "speed": float(speed),
+        "cache_version": 1,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def split_single_script(text, max_chars=900):
+    """Split long narration into recoverable natural chunks."""
+    cleaned = re.sub(r"\s+", " ", text.strip())
+    if not cleaned:
+        raise ValueError("Your narration is empty.")
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    sentences = re.split(r"(?<=[.!?…])\s+", cleaned)
+    chunks = []
+    current = ""
+
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+
+        if len(sentence) > max_chars:
+            words = sentence.split()
+            buf = ""
+            for word in words:
+                candidate = f"{buf} {word}".strip()
+                if len(candidate) > max_chars and buf:
+                    chunks.append(buf)
+                    buf = word
+                else:
+                    buf = candidate
+            if buf:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.append(buf)
+            continue
+
+        candidate = f"{current} {sentence}".strip()
+        if current and len(candidate) > max_chars:
+            chunks.append(current)
+            current = sentence
+        else:
+            current = candidate
+
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def wav_to_mp3(wav_bytes):
+    """Convert WAV bytes to 128 kbps MP3 with ffmpeg."""
+    result = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", "pipe:0", "-vn", "-codec:a", "libmp3lame",
+            "-b:a", "128k", "-f", "mp3", "pipe:1",
+        ],
+        input=wav_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    return result.stdout
+
+
 # =========================================================
 # CONVERSATION SCRIPT PARSER
 # =========================================================
@@ -450,15 +558,22 @@ else:
 # APP HEADER AND NAVIGATION
 # =========================================================
 
-st.title("🎙️ Lenchos Studio")
-st.caption(
-    "Your permanent AI voice library and conversation studio."
+st.markdown(
+    """
+    <div class="studio-hero">
+        <div class="studio-kicker">LENCHOS STUDIO</div>
+        <h1>Create natural AI voice.</h1>
+        <p>Single narration, two-person conversations, and permanent voice cloning in one private workspace.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 page = st.radio(
-    "Navigation",
+    "Workspace",
     [
-        "💬 Conversation Studio",
+        "✨ Single Voice",
+        "🎧 Conversation",
         "🎭 Voice Library",
     ],
     horizontal=True,
@@ -509,7 +624,15 @@ def voice_label(key):
 
 if page == "🎭 Voice Library":
 
-    st.header("🎭 Your Permanent Voice Library")
+    st.markdown(
+        """
+        <div class="studio-card">
+            <h3>Permanent Voice Library</h3>
+            <p>Clone a voice once, save it permanently, and reuse it across every generation mode.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if not storage_ready:
         st.warning(
@@ -757,12 +880,201 @@ if page == "🎭 Voice Library":
 
 
 # =========================================================
+# SINGLE VOICE STUDIO
+# =========================================================
+
+elif page == "✨ Single Voice":
+
+    st.markdown(
+        """
+        <div class="studio-card">
+            <h3>Single Voice Generator</h3>
+            <p>Choose one voice, paste your narration, and generate it. No A: / B: labels are needed.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    options = voice_options()
+
+    if not options:
+        st.error("No voices are available.")
+        st.stop()
+
+    col1, col2 = st.columns([1.35, 1])
+
+    with col1:
+        single_voice = st.selectbox(
+            "Voice",
+            options,
+            format_func=voice_label,
+            key="single_voice",
+        )
+
+    with col2:
+        single_speed = st.slider(
+            "Speaking speed",
+            min_value=0.75,
+            max_value=1.35,
+            value=1.0,
+            step=0.05,
+            key="single_speed",
+        )
+
+    st.markdown(
+        '<div class="section-title">Narration script</div>',
+        unsafe_allow_html=True,
+    )
+
+    single_script = st.text_area(
+        "Narration",
+        placeholder=(
+            "Paste your narration here...\n\n"
+            "No speaker labels are required. Just write exactly what you want spoken."
+        ),
+        height=330,
+        label_visibility="collapsed",
+        key="single_script",
+    )
+
+    chunks_text = split_single_script(single_script) if single_script.strip() else []
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric("Characters", f"{len(single_script.strip()):,}")
+    with c2:
+        st.metric("Generation chunks", len(chunks_text))
+    with c3:
+        st.metric("Export", "WAV + MP3")
+
+    single_key = single_cache_key(single_script, single_voice, single_speed)
+    cached_key = st.session_state.get("single_cache_key")
+    cached_chunks = st.session_state.get("single_chunks", [])
+
+    if cached_key == single_key and cached_chunks:
+        completed = sum(chunk is not None for chunk in cached_chunks)
+        if completed < len(cached_chunks):
+            st.info(
+                f"Saved progress: {completed}/{len(cached_chunks)} chunks. "
+                "Generate again to resume from the first unfinished chunk."
+            )
+
+    if st.button(
+        "🎙️ Generate Voice",
+        type="primary",
+        use_container_width=True,
+        key="generate_single_voice",
+    ):
+        try:
+            chunks_text = split_single_script(single_script)
+
+            if (
+                st.session_state.get("single_cache_key") != single_key
+                or len(st.session_state.get("single_chunks", [])) != len(chunks_text)
+            ):
+                st.session_state["single_cache_key"] = single_key
+                st.session_state["single_chunks"] = [None] * len(chunks_text)
+
+            chunks = st.session_state["single_chunks"]
+
+            with st.spinner("Loading selected voice..."):
+                state = get_voice_state(single_voice, library)
+
+            model = load_model()
+            sample_rate = model.sample_rate
+            completed = sum(chunk is not None for chunk in chunks)
+            progress = st.progress(completed / len(chunks_text))
+            status = st.empty()
+
+            for index, text_chunk in enumerate(chunks_text):
+                if chunks[index] is not None:
+                    continue
+
+                status.write(f"Generating chunk {index + 1}/{len(chunks_text)}...")
+                audio = generate_audio(state, text_chunk)
+                audio = change_speed(audio, single_speed)
+
+                chunks[index] = audio
+                st.session_state["single_chunks"] = chunks
+                completed += 1
+                progress.progress(completed / len(chunks_text))
+
+            status.write("Combining narration and creating MP3...")
+
+            silence = np.zeros(int(sample_rate * 0.18), dtype=np.float32)
+            parts = []
+            for index, chunk in enumerate(chunks):
+                parts.append(chunk)
+                if index < len(chunks) - 1:
+                    parts.append(silence)
+
+            final_audio = np.concatenate(parts)
+            wav = make_wav(final_audio, sample_rate)
+            mp3 = wav_to_mp3(wav)
+
+            st.session_state["single_final_wav"] = wav
+            st.session_state["single_final_mp3"] = mp3
+            st.session_state["single_final_duration"] = len(final_audio) / sample_rate
+            st.session_state["single_final_key"] = single_key
+
+            progress.empty()
+            status.empty()
+            st.success(
+                f"Your narration is ready — {st.session_state['single_final_duration']:.1f} seconds."
+            )
+
+        except Exception as error:
+            st.error(
+                "Generation stopped. Completed chunks are saved in this session. "
+                "Click Generate Voice again to resume."
+            )
+            st.exception(error)
+
+    if (
+        st.session_state.get("single_final_wav")
+        and st.session_state.get("single_final_key") == single_key
+    ):
+        st.markdown(
+            """
+            <div class="studio-card">
+                <h3>Your finished narration</h3>
+                <p>Preview the WAV and export the production MP3.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.metric("Duration", f"{st.session_state['single_final_duration']:.1f}s")
+        with c2:
+            st.metric("MP3", "128 kbps")
+
+        st.audio(st.session_state["single_final_wav"], format="audio/wav")
+
+        st.download_button(
+            "⬇️ Download narration MP3",
+            data=st.session_state["single_final_mp3"],
+            file_name="lenchos_studio_narration.mp3",
+            mime="audio/mpeg",
+            use_container_width=True,
+        )
+
+
+# =========================================================
 # CONVERSATION STUDIO
 # =========================================================
 
-elif page == "💬 Conversation Studio":
+elif page == "🎧 Conversation":
 
-    st.header("💬 Two-Person Conversation Studio")
+    st.markdown(
+        """
+        <div class="studio-card">
+            <h3>Two-Person Conversation</h3>
+            <p>Give Speaker A and Speaker B separate voices, then write your dialogue using the A: / B: format.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if not storage_ready:
         st.info(
@@ -992,26 +1304,10 @@ B: Sounds amazing!""",
             final_audio = np.concatenate(parts)
             wav = make_wav(final_audio, sample_rate)
 
-            mp3_result = subprocess.run(
-                [
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel", "error",
-                    "-i", "pipe:0",
-                    "-vn",
-                    "-codec:a", "libmp3lame",
-                    "-b:a", "128k",
-                    "-f", "mp3",
-                    "pipe:1",
-                ],
-                input=wav,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=True,
-            )
+            mp3 = wav_to_mp3(wav)
 
             st.session_state["final_audio"] = wav
-            st.session_state["final_mp3"] = mp3_result.stdout
+            st.session_state["final_mp3"] = mp3
             st.session_state["final_duration"] = (
                 len(final_audio) / sample_rate
             )
@@ -1040,7 +1336,15 @@ B: Sounds amazing!""",
     if st.session_state.get("final_audio"):
 
         st.divider()
-        st.subheader("Your finished conversation")
+        st.markdown(
+            """
+            <div class="studio-card">
+                <h3>Your finished conversation</h3>
+                <p>Preview the WAV and export the production MP3.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         st.metric(
             "Duration",
