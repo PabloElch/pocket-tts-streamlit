@@ -1,7 +1,7 @@
 streamlit
 pocket-tts
+tokenizers==0.22.1
 soundfile
 numpy
 librosa
 requests
-
